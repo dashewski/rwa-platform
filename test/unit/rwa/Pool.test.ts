@@ -730,6 +730,68 @@ describe("Pool tests", () => {
                 expect(await pool.virtualRwaReserve()).to.equal(virtualRwaBefore - targetRwa, "Virtual RWA should decrease by target amount");
             });
 
+            it("should enforce mint validUntil and maxHoldAmount transaction guards", async () => {
+                const pool = await deployPool();
+                const now = await getCurrentBlockTimestamp();
+                const [holdAmountWithFee] = await pool.estimateMint(targetRwa / 2n, false);
+
+                await expect(
+                    pool.connect(user).mint(targetRwa / 2n, holdAmountWithFee, now - 1, false)
+                ).to.be.revertedWith("Pool: transaction expired");
+
+                await expect(
+                    pool.connect(user).mint(targetRwa / 2n, holdAmountWithFee - 1n, now + 3600, false)
+                ).to.be.revertedWith("Pool: excessive input amount");
+            });
+
+            it("should reach funding target consistently after deterministic partial mints", async () => {
+                const pool = await deployPool();
+                const now = await getCurrentBlockTimestamp();
+                const validUntil = now + 3600;
+
+                const firstAmount = (targetRwa * 40n) / 100n;
+                const secondAmount = targetRwa - firstAmount;
+
+                const [firstHold] = await pool.estimateMint(firstAmount, false);
+                await pool.connect(user).mint(firstAmount, firstHold, validUntil, false);
+                expect(await pool.isTargetReached()).to.be.false;
+
+                const [secondHold] = await pool.estimateMint(secondAmount, false);
+                await pool.connect(user).mint(secondAmount, secondHold, validUntil, false);
+
+                expect(await pool.awaitingRwaAmount()).to.equal(targetRwa);
+                expect(await pool.isTargetReached()).to.be.true;
+                expect(await pool.outgoingTranchesBalance()).to.equal(targetHold);
+                expect(await rwaToken.balanceOf(user.address, tokenId)).to.equal(targetRwa);
+            });
+
+            it("should reject a replayed burn after the user's RWA balance is exhausted", async () => {
+                const pool = await deployPool({ allowEntryBurn: true });
+                const now = await getCurrentBlockTimestamp();
+                const validUntil = now + 3600;
+
+                const [holdAmountWithFee] = await pool.estimateMint(targetRwa / 2n, false);
+                await pool.connect(user).mint(targetRwa / 2n, holdAmountWithFee, validUntil, false);
+
+                const burnAmount = targetRwa / 2n;
+                const [holdAmountWithoutFee, _holdFee, bonusAmountWithoutFee, _bonusFee] = await pool.estimateBurn(burnAmount);
+                await pool.connect(user).burn(
+                    burnAmount,
+                    holdAmountWithoutFee,
+                    bonusAmountWithoutFee,
+                    validUntil,
+                );
+
+                await expect(
+                    pool.connect(user).burn(
+                        burnAmount,
+                        holdAmountWithoutFee,
+                        bonusAmountWithoutFee,
+                        validUntil,
+                    )
+                ).to.be.reverted;
+            });
+
             if (config.fixedSell == false) {
                 it("should handle mixed tranche operations", async () => {
                     const now = await getCurrentBlockTimestamp();

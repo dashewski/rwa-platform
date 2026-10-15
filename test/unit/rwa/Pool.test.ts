@@ -1062,6 +1062,36 @@ describe("Pool tests", () => {
                 expect(await pool.outgoingTranchesBalance()).to.equal(0);
             });
 
+            it("should reject a repeated claim of the same outgoing tranche", async () => {
+                const pool = await deployPool();
+
+                const now = await getCurrentBlockTimestamp();
+                const [holdAmountWithFee] = await pool.estimateMint(targetRwa, false);
+                await pool.connect(user).mint(targetRwa, holdAmountWithFee, now + 3600, false);
+
+                await ethers.provider.send("evm_setNextBlockTimestamp", [Number(await pool.entryPeriodExpired())]);
+                await ethers.provider.send("evm_mine", []);
+
+                const balanceBefore = await holdToken.balanceOf(user.address);
+
+                // First claim succeeds and marks the tranche as claimed
+                await pool.connect(user).claimOutgoingTranches([0]);
+                const [, , statesAfterClaim] = await pool.getOutgoingTranches();
+                expect(statesAfterClaim[0]).to.equal(targetHold);
+                expect(await pool.outgoingTranchesBalance()).to.equal(0);
+                expect(await holdToken.balanceOf(user.address)).to.equal(balanceBefore + targetHold);
+
+                // A second claim of the same tranche must revert and leave state untouched
+                await expect(
+                    pool.connect(user).claimOutgoingTranches([0])
+                ).to.be.revertedWith("Pool: tranche already claimed");
+
+                const [, , statesAfterRevert] = await pool.getOutgoingTranches();
+                expect(statesAfterRevert[0]).to.equal(targetHold);
+                expect(await pool.outgoingTranchesBalance()).to.equal(0);
+                expect(await holdToken.balanceOf(user.address)).to.equal(balanceBefore + targetHold);
+            });
+
             it("should handle single tranche operations", async () => {
                 const now = await getCurrentBlockTimestamp();
 

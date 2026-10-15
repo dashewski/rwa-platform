@@ -1031,6 +1031,37 @@ describe("Pool tests", () => {
                 });
             }
 
+            it("should reject duplicate outgoing tranche indexes atomically", async () => {
+                const pool = await deployPool();
+
+                const now = await getCurrentBlockTimestamp();
+                const [holdAmountWithFee] = await pool.estimateMint(targetRwa, false);
+                await pool.connect(user).mint(targetRwa, holdAmountWithFee, now + 3600, false);
+
+                await ethers.provider.send("evm_setNextBlockTimestamp", [Number(await pool.entryPeriodExpired())]);
+                await ethers.provider.send("evm_mine", []);
+
+                const balanceBefore = await holdToken.balanceOf(user.address);
+                const [, , statesBefore] = await pool.getOutgoingTranches();
+                expect(statesBefore[0]).to.equal(0);
+
+                await expect(
+                    pool.connect(user).claimOutgoingTranches([0, 0])
+                ).to.be.revertedWith("Pool: tranche already claimed");
+
+                // The transaction is atomic: the first occurrence of the index
+                // is rolled back together with the second one that reverts.
+                const [, , statesAfterRevert] = await pool.getOutgoingTranches();
+                expect(statesAfterRevert[0]).to.equal(0);
+                expect(await pool.outgoingTranchesBalance()).to.equal(targetHold);
+                expect(await holdToken.balanceOf(user.address)).to.equal(balanceBefore);
+
+                await pool.connect(user).claimOutgoingTranches([0]);
+                const [, , statesAfterClaim] = await pool.getOutgoingTranches();
+                expect(statesAfterClaim[0]).to.equal(targetHold);
+                expect(await pool.outgoingTranchesBalance()).to.equal(0);
+            });
+
             it("should handle single tranche operations", async () => {
                 const now = await getCurrentBlockTimestamp();
 

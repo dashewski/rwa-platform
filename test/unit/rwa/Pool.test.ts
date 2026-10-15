@@ -78,8 +78,8 @@ const testConfigs = {
 
     numSwaps: [
         1,
-        // 15,
-        // 27,
+        15,
+        27,
         // 47,
         // 56,
         // 88,
@@ -673,6 +673,10 @@ describe("Pool tests", () => {
                         totalHoldSpent += holdAmountWithFee;
                         totalRwaMinted += rwaAmount;
                         totalFees += fee;
+
+                        if(i != swapInfo.amounts.length - 1) {
+                            expect(await pool.isTargetReached()).to.be.false;
+                        }
                     }
 
                     // Verify final state
@@ -685,6 +689,10 @@ describe("Pool tests", () => {
                     expect(treasuryBalance - treasuryBalanceBefore).to.equal(totalFees, "Treasury should receive all fees");
                     expect(totalHoldSpent).to.equal(targetHold + totalFees, "Total spent should be target + fees");
 
+                    expect(await pool.awaitingRwaAmount()).to.equal(targetRwa);
+                    expect(await pool.isTargetReached()).to.be.true;
+                    expect(await pool.outgoingTranchesBalance()).to.equal(targetHold);
+                
                     // Verify price impact
                     const finalPrice = Number(ethers.formatEther(await pool.virtualHoldReserve() + await pool.realHoldReserve())) /
                         Number(await pool.virtualRwaReserve());
@@ -744,27 +752,6 @@ describe("Pool tests", () => {
                 ).to.be.revertedWith("Pool: excessive input amount");
             });
 
-            it("should reach funding target consistently after deterministic partial mints", async () => {
-                const pool = await deployPool();
-                const now = await getCurrentBlockTimestamp();
-                const validUntil = now + 3600;
-
-                const firstAmount = (targetRwa * 40n) / 100n;
-                const secondAmount = targetRwa - firstAmount;
-
-                const [firstHold] = await pool.estimateMint(firstAmount, false);
-                await pool.connect(user).mint(firstAmount, firstHold, validUntil, false);
-                expect(await pool.isTargetReached()).to.be.false;
-
-                const [secondHold] = await pool.estimateMint(secondAmount, false);
-                await pool.connect(user).mint(secondAmount, secondHold, validUntil, false);
-
-                expect(await pool.awaitingRwaAmount()).to.equal(targetRwa);
-                expect(await pool.isTargetReached()).to.be.true;
-                expect(await pool.outgoingTranchesBalance()).to.equal(targetHold);
-                expect(await rwaToken.balanceOf(user.address, tokenId)).to.equal(targetRwa);
-            });
-
             it("should reject a replayed burn after the user's RWA balance is exhausted", async () => {
                 const pool = await deployPool({ allowEntryBurn: true });
                 const now = await getCurrentBlockTimestamp();
@@ -789,7 +776,7 @@ describe("Pool tests", () => {
                         bonusAmountWithoutFee,
                         validUntil,
                     )
-                ).to.be.reverted;
+                ).to.be.revertedWith("Insufficient balance");
             });
 
             if (config.fixedSell == false) {

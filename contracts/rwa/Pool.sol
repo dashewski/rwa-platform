@@ -696,6 +696,9 @@ contract Pool is UpgradeableContract, ReentrancyGuard {
             uint256 eligibleRwaAmount
         ) = estimateBurn(rwaAmount);
 
+        // Burn RWA tokens
+        rwaToken.burn(msg.sender, tokenId, rwaAmount);
+
         // Check minimum amounts separately
         require(holdAmountWithoutFee >= minHoldAmount, "Pool: insufficient hold amount");
         require(bonusAmountWithoutFee >= minBonusAmount, "Pool: insufficient bonus amount");
@@ -727,9 +730,6 @@ contract Pool is UpgradeableContract, ReentrancyGuard {
                 rewardedRwaAmount
             );
         }
-
-        // Burn RWA tokens
-        rwaToken.burn(msg.sender, tokenId, rwaAmount);
 
         // Transfer HOLD to user
         require(

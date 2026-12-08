@@ -32,5 +32,5 @@ export default deployScript(
       account: deployer,
     });
   },
-  { tags: ['DaoStaking'], dependencies: ['DaoToken'] },
+  { tags: ['DaoStaking'], dependencies: ['AddressBook'] },
 );

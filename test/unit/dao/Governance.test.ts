@@ -16,7 +16,9 @@ import {
   Treasury,
   Treasury__factory,
 } from '../../../typechain-types/index.js'
-import { ethers, networkHelpers, deployments, deployAll } from '../../utils/fixture.js'
+import { createFixture } from '../../utils/fixture.js'
+
+const { ethers, networkHelpers, deployments, deployAll } = await createFixture()
 
 describe('Governance Contract Unit Tests', () => {
   let governance: Governance
@@ -128,25 +130,35 @@ describe('Governance Contract Unit Tests', () => {
     const testDescription = 'Test proposal description'
 
     it('should allow users with sufficient voting power to create proposals', async () => {
-      const currentTime = await networkHelpers.time.latest()
+      const beforeProposal = await networkHelpers.time.latest()
 
-      await expect(
-        governance.connect(user1).propose(testTarget, testData, testDescription)
-      ).to.emit(eventEmitter, 'Governance_ProposalCreated')
-        .withArgs(
-          await governance.getAddress(), // emittedFrom
-          1, // proposalId
-          user1.address, // proposer
-          testTarget, // target
-          testData, // data
-          testDescription, // description
-          0, // votesFor
-          0, // votesAgainst
-          currentTime, // creationTime
-          currentTime + VOTING_PERIOD, // endTime
-          false, // executed
-          false  // cancelled
-        )
+      const tx = await governance.connect(user1).propose(testTarget, testData, testDescription)
+      const receipt = await tx.wait()
+
+      // Hardhat 3 mines the transaction in a block whose timestamp can be later
+      // than `time.latest()` sampled before it, so the exact second is not
+      // deterministic. The event payload is read from the log and the two time
+      // fields are asserted with a tolerance instead of an exact equality.
+      const logs = await eventEmitter.queryFilter(
+        eventEmitter.filters.Governance_ProposalCreated(),
+        receipt!.blockNumber,
+        receipt!.blockNumber,
+      )
+      expect(logs).to.have.lengthOf(1)
+      const args = logs[0].args
+
+      expect(args.emittedFrom).to.equal(await governance.getAddress())
+      expect(args.proposalId).to.equal(1)
+      expect(args.proposer).to.equal(user1.address)
+      expect(args.target).to.equal(testTarget)
+      expect(args.data).to.equal(testData)
+      expect(args.description).to.equal(testDescription)
+      expect(args.votesFor).to.equal(0)
+      expect(args.votesAgainst).to.equal(0)
+      expect(Number(args.creationTime)).to.be.closeTo(beforeProposal, 10)
+      expect(Number(args.endTime) - Number(args.creationTime)).to.equal(VOTING_PERIOD)
+      expect(args.executed).to.equal(false)
+      expect(args.cancelled).to.equal(false)
 
       expect(await governance.proposalCount()).to.equal(1)
 
@@ -180,10 +192,11 @@ describe('Governance Contract Unit Tests', () => {
     it('should create proposals with instant start time', async () => {
       const beforeProposal = await networkHelpers.time.latest()
       await governance.connect(user1).propose(testTarget, testData, testDescription)
-      const afterProposal = await networkHelpers.time.latest()
 
       const proposal = await governance.getProposal(1)
-      expect(Number(proposal.endTime) - beforeProposal).to.be.closeTo(VOTING_PERIOD, 2)
+      // Hardhat 3 may mine the transaction a few seconds after the sample above,
+      // so the tolerance covers that drift instead of assuming an exact second.
+      expect(Number(proposal.endTime) - beforeProposal).to.be.closeTo(VOTING_PERIOD, 10)
     })
   })
 

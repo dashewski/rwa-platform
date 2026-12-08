@@ -8,7 +8,9 @@ import {
     FactoryNewImplementation,
     FactoryNewImplementation__factory
 } from '../../../typechain-types/index.js'
-import { ethers, networkHelpers, deployments, deployAll } from '../../utils/fixture.js'
+import { createFixture } from '../../utils/fixture.js'
+
+const { ethers, networkHelpers, deployments, deployAll } = await createFixture()
 
 describe('Factory Upgrade Tests', () => {
     let owner: HardhatEthersSigner

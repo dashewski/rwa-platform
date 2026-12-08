@@ -16,7 +16,9 @@ import { HoldToken } from '../../../typechain-types/index.js'
 import { HoldToken__factory } from '../../../typechain-types/index.js'
 import ERC20Minter from '../../utils/ERC20Minter.js'
 import SignaturesUtils from '../../utils/SignaturesUtils.js'
-import { ethers, networkHelpers, deployments, deployAll } from '../../utils/fixture.js'
+import { createFixture } from '../../utils/fixture.js'
+
+const { ethers, networkHelpers, deployments, deployAll } = await createFixture()
 
 async function getCurrentBlockTimestamp(): Promise<number> {
     return (await ethers.provider.getBlock('latest'))!.timestamp!;
@@ -452,26 +454,29 @@ describe("Pool tests", () => {
         factory = Factory__factory.connect((await deployments.get('Factory')).address, ethers.provider);
         addressBook = AddressBook__factory.connect((await deployments.get('AddressBook')).address, ethers.provider);
         configContract = Config__factory.connect((await deployments.get('Config')).address, ethers.provider);
-        holdToken = HoldToken__factory.connect(await configContract.holdToken(), ethers.provider);
+        holdToken = HoldToken__factory.connect((await deployments.get('HoldToken')).address, ethers.provider);
 
         // Mint USDT to user
-        await ERC20Minter.mint(await holdToken.getAddress(), user.address, 1000000);
+        await ERC20Minter.mint({ ethers, networkHelpers }, await holdToken.getAddress(), user.address, 1000000);
         await holdToken.connect(user).approve(await factory.getAddress(), ethers.MaxUint256);
 
         // Deploy RWA token through factory
-        const createRWAFee = await configContract.createRWAFeeMin();
+        const createRWAFee = await configContract.createRWAFeeMin(await holdToken.getAddress());
         const signData = await SignaturesUtils.signRWADeployment({
+        deps: { ethers, networkHelpers },
             factory,
             user,
             entityId: "test_entity",
             entityOwnerId: "test_owner",
             entityOwnerType: "test_type",
             owner: user,
+            feeToken: await holdToken.getAddress(),
             createRWAFee,
             signers: [signer1, signer2, signer3]
         });
 
         const rwaAddress = await factory.connect(user).deployRWA(
+            await holdToken.getAddress(),
             createRWAFee,
             "test_entity",
             "test_owner",
@@ -561,9 +566,11 @@ describe("Pool tests", () => {
                 const exitFeePercent = await configContract.exitFeePercentMin();
 
                 const poolSignData = await SignaturesUtils.signPoolDeployment({
+        deps: { ethers, networkHelpers },
                     factory,
                     user,
                     signers: [signer1, signer2, signer3],
+                    holdToken: await holdToken.getAddress(),
                     createPoolFeeRatio,
                     entityId,
                     rwa: rwaToken,
@@ -589,6 +596,7 @@ describe("Pool tests", () => {
                 const poolLengthBefore = await addressBook.poolsLength();
 
                 await factory.connect(user).deployPool(
+                    await holdToken.getAddress(),
                     createPoolFeeRatio,
                     entityId,
                     await rwaToken.getAddress(),
@@ -618,7 +626,7 @@ describe("Pool tests", () => {
                 const pool = Pool__factory.connect(poolAddress, ethers.provider);
 
                 // Approve pool and mint enough tokens
-                await ERC20Minter.mint(await holdToken.getAddress(), user.address, 10000000);
+                await ERC20Minter.mint({ ethers, networkHelpers }, await holdToken.getAddress(), user.address, 10000000);
                 await holdToken.connect(user).approve(await pool.getAddress(), ethers.MaxUint256);
 
                 return pool;
@@ -1588,7 +1596,7 @@ describe("Pool tests", () => {
 
                         // Mint and approve tokens
                         for (const user of [user1, user2, user3]) {
-                            await ERC20Minter.mint(await holdToken.getAddress(), user.address, 2000000);
+                            await ERC20Minter.mint({ ethers, networkHelpers }, await holdToken.getAddress(), user.address, 2000000);
                             await holdToken.connect(user).approve(pool.getAddress(), ethers.MaxUint256);
                         }
 
@@ -1921,9 +1929,9 @@ describe("Pool tests", () => {
                     const user3 = signer3;
 
                     // Mint HOLD tokens to users
-                    await ERC20Minter.mint(await holdToken.getAddress(), user1.address, 1000000);
-                    await ERC20Minter.mint(await holdToken.getAddress(), user2.address, 1000000);
-                    await ERC20Minter.mint(await holdToken.getAddress(), user3.address, 1000000);
+                    await ERC20Minter.mint({ ethers, networkHelpers }, await holdToken.getAddress(), user1.address, 1000000);
+                    await ERC20Minter.mint({ ethers, networkHelpers }, await holdToken.getAddress(), user2.address, 1000000);
+                    await ERC20Minter.mint({ ethers, networkHelpers }, await holdToken.getAddress(), user3.address, 1000000);
 
                     // Approve pool for all users
                     await holdToken.connect(user1).approve(pool.getAddress(), ethers.MaxUint256);
@@ -2055,7 +2063,7 @@ describe("Pool tests", () => {
 
                     // Mint and approve tokens
                     for (const user of [user1, user2, user3]) {
-                        await ERC20Minter.mint(await holdToken.getAddress(), user.address, 1000000);
+                        await ERC20Minter.mint({ ethers, networkHelpers }, await holdToken.getAddress(), user.address, 1000000);
                         await holdToken.connect(user).approve(pool.getAddress(), ethers.MaxUint256);
                     }
 

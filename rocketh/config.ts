@@ -18,6 +18,9 @@ export const config = {
     signer3: {
       default: 3,
     },
+    faucetWallet: {
+      default: 4,
+    },
   },
   data: {},
 } as const satisfies UserConfig;

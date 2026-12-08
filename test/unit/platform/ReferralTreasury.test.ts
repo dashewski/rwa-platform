@@ -13,7 +13,9 @@ import {
   EventEmitter__factory,
 } from '../../../typechain-types/index.js'
 import ERC20Minter from '../../utils/ERC20Minter.js'
-import { ethers, networkHelpers, deployments, deployAll } from '../../utils/fixture.js'
+import { createFixture } from '../../utils/fixture.js'
+
+const { ethers, networkHelpers, deployments, deployAll } = await createFixture()
 
 describe('ReferralTreasury Contract Unit Tests', () => {
   let referralTreasury: ReferralTreasury
@@ -127,21 +129,17 @@ describe('ReferralTreasury Contract Unit Tests', () => {
       user: string,
       signers: HardhatEthersSigner[]
     ) {
-      const innerHash = ethers.solidityPackedKeccak256(
-        ['uint256', 'address', 'address', 'string', 'address', 'uint256'],
+      const messageHash = ethers.solidityPackedKeccak256(
+        ['uint256', 'address', 'address', 'string', 'address', 'uint256', 'uint256'],
         [
           await ethers.provider.getNetwork().then(n => n.chainId),
           await referralTreasury.getAddress(),
           user,
           'withdraw',
           token,
-          amount
+          amount,
+          deadline
         ]
-      )
-
-      const messageHash = ethers.solidityPackedKeccak256(
-        ['bytes32', 'uint256'],
-        [innerHash, deadline]
       )
 
       const ethSignedMessageHash = ethers.solidityPackedKeccak256(
@@ -717,21 +715,17 @@ describe('ReferralTreasury Contract Unit Tests', () => {
     user: string,
     signers: HardhatEthersSigner[]
   ) {
-    const innerHash = ethers.solidityPackedKeccak256(
-      ['uint256', 'address', 'address', 'string', 'address', 'uint256'],
+    const messageHash = ethers.solidityPackedKeccak256(
+      ['uint256', 'address', 'address', 'string', 'address', 'uint256', 'uint256'],
       [
         await ethers.provider.getNetwork().then(n => n.chainId),
         await referralTreasury.getAddress(),
         user,
         'withdraw',
         token,
-        amount
+        amount,
+        deadline
       ]
-    )
-
-    const messageHash = ethers.solidityPackedKeccak256(
-      ['bytes32', 'uint256'],
-      [innerHash, deadline]
     )
 
     const signatures = []

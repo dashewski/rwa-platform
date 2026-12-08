@@ -7,15 +7,16 @@ export default deployScript(
     const { deployer } = namedAccounts;
 
     const addressBook = get('AddressBook');
+    const holdToken = get('HoldToken');
 
     // Base parameters
-    const initialBaseMetadataUri = 'https://slices.finance/storage/rwa/metadata';
-    const initialHoldToken = '0x1c0e214bB702572E5582085d6E25c39A2B13510d'; // USDT address
+    const initialBaseMetadataUri = 'https://slices.finance/api/rwa/metadata';
+    const initialFeeTokens = [holdToken.address]; // USDT address
     const initialMinSignersRequired = 3;
 
     // Fee parameters
-    const initialCreateRWAFeeMin = 100; // 100 USDT
-    const initialCreateRWAFeeMax = 1000; // 1000 USDT
+    const initialCreateRWAFeeMin = [100]; // 100 USDT
+    const initialCreateRWAFeeMax = [1000]; // 1000 USDT
     const initialCreatePoolFeeRatioMin = 100; // 1%
     const initialCreatePoolFeeRatioMax = 1000; // 10%
     const initialEntryFeePercentMin = 100; // 1%
@@ -64,7 +65,6 @@ export default deployScript(
     const initialTimelockDelay = 2 * 24 * 60 * 60; // 2 days in seconds
 
     // DAO Staking parameters
-    const initialDaoStakingAnnualRewardRate = 1000; // 10% annual reward rate
 
     // Price impact coefficients mapping
     const priceImpactCoefficients: Record<number, number> = {
@@ -369,7 +369,7 @@ export default deployScript(
           args: [
             addressBook.address,
             initialBaseMetadataUri,
-            initialHoldToken,
+            initialFeeTokens,
             initialMinSignersRequired,
             initialCreateRWAFeeMin,
             initialCreateRWAFeeMax,
@@ -406,7 +406,6 @@ export default deployScript(
             initialQuorumPercentage,
             initialProposalThreshold,
             initialTimelockDelay,
-            initialDaoStakingAnnualRewardRate,
             priceImpactPercentages,
             coefficients,
           ],

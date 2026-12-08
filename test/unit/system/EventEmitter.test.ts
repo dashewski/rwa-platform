@@ -8,7 +8,9 @@ import {
   Config,
   Config__factory,
 } from '../../../typechain-types/index.js'
-import { ethers, networkHelpers, deployments, deployAll } from '../../utils/fixture.js'
+import { createFixture } from '../../utils/fixture.js'
+
+const { ethers, networkHelpers, deployments, deployAll } = await createFixture()
 
 describe('EventEmitter Contract Unit Tests', () => {
   let eventEmitter: EventEmitter
@@ -108,8 +110,9 @@ describe('EventEmitter Contract Unit Tests', () => {
       const percentBefore = 5000n // 50%
       const userPercent = 1000n // 10%
       const targetReached = true
-      const businessId = "test-business"
-      const poolId = "test-pool"
+      const businessId = 'business-1'
+      const poolId = 'pool-1'
+      const rwaAddress = ethers.Wallet.createRandom().address
       const holdToken = ethers.Wallet.createRandom().address
 
       await expect(
@@ -123,6 +126,7 @@ describe('EventEmitter Contract Unit Tests', () => {
           targetReached,
           businessId,
           poolId,
+          rwaAddress,
           holdToken
         )
       )
@@ -138,6 +142,7 @@ describe('EventEmitter Contract Unit Tests', () => {
           targetReached,
           businessId,
           poolId,
+          rwaAddress,
           holdToken
         )
     })
@@ -152,8 +157,9 @@ describe('EventEmitter Contract Unit Tests', () => {
       const percentBefore = 5000n // 50%
       const userPercent = 1000n // 10%
       const targetReached = true
-      const businessId = "test-business"
-      const poolId = "test-pool"
+      const businessId = 'business-1'
+      const poolId = 'pool-1'
+      const rwaAddress = ethers.Wallet.createRandom().address
       const holdToken = ethers.Wallet.createRandom().address
 
       await expect(
@@ -169,6 +175,7 @@ describe('EventEmitter Contract Unit Tests', () => {
           targetReached,
           businessId,
           poolId,
+          rwaAddress,
           holdToken
         )
       )
@@ -186,6 +193,7 @@ describe('EventEmitter Contract Unit Tests', () => {
           targetReached,
           businessId,
           poolId,
+          rwaAddress,
           holdToken
         )
     })

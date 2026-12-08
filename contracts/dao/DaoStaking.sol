@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.28;
 
-import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import { ReentrancyGuard } from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 
 import { UpgradeableContract } from "../utils/UpgradeableContract.sol";
 import { AddressBook } from "../system/AddressBook.sol";
 import { EventEmitter } from "../system/EventEmitter.sol";
-import { Config } from "../system/Config.sol";
 import { PlatformToken } from "../platform/PlatformToken.sol";
 
 /// @title DAO Staking Contract
@@ -19,20 +18,23 @@ contract DaoStaking is UpgradeableContract, ReentrancyGuard {
     /// @notice Address book contract reference
     AddressBook public addressBook;
 
-    /// @notice Platform token used for staking
-    PlatformToken public platformToken;
-
-    /// @notice Total amount of tokens deposited by users (for reward calculation)
+    /// @notice Total amount of tokens deposited by users
     uint256 public totalUserDeposits;
 
     /// @notice Mapping of user addresses to their staked token amounts
     mapping(address => uint256) public stakedAmount;
 
-    /// @notice Mapping of user addresses to their staking timestamps
-    mapping(address => uint256) public stakingTimestamp;
-
     /// @notice Mapping of user addresses to their voting lock timestamps
     mapping(address => uint256) public votingLockTimestamp;
+
+    /// @notice Mapping of user addresses to the timestamp their points period started
+    mapping(address => uint256) public nowStakeTime;
+
+    /// @notice Points finalized at the end of every closed period
+    mapping(address => uint256) public accruedPoints;
+
+    /// @notice Points already burned by claim
+    mapping(address => uint256) public burnedPoints;
 
     constructor() UpgradeableContract() {}
 
@@ -40,9 +42,8 @@ contract DaoStaking is UpgradeableContract, ReentrancyGuard {
     /// @param initialAddressBook Address of the AddressBook contract
     function initialize(address initialAddressBook) external initializer {
         require(initialAddressBook != address(0), "Invalid address book");
-        
+
         addressBook = AddressBook(initialAddressBook);
-        platformToken = addressBook.platformToken();
 
         __UpgradeableContract_init();
     }
@@ -54,132 +55,64 @@ contract DaoStaking is UpgradeableContract, ReentrancyGuard {
         addressBook.requireGovernance(msg.sender);
         require(stakedAmount[user] > 0, "No staked tokens");
         require(unlockTimestamp > block.timestamp, "Invalid unlock timestamp");
-        
+
         // Only update if new lock is longer than current
         if (unlockTimestamp > votingLockTimestamp[user]) {
             votingLockTimestamp[user] = unlockTimestamp;
         }
-        
+
         EventEmitter eventEmitter = addressBook.eventEmitter();
         eventEmitter.emitDaoStaking_TokensLocked(user, votingLockTimestamp[user]);
     }
 
-
-
-    /// @notice Calculates pending rewards for a user
-    /// @param user Address of the user
-    /// @return Pending reward amount
-    function calculatePendingRewards(address user) public view returns (uint256) {
-        if (stakedAmount[user] == 0 || stakingTimestamp[user] == 0) {
-            return 0;
-        }
-        
-        Config config = addressBook.config();
-        uint256 annualRewardRate = config.daoStakingAnnualRewardRate();
-        
-        uint256 stakingDuration = block.timestamp - stakingTimestamp[user];
-        uint256 annualReward = (stakedAmount[user] * annualRewardRate) / 10000;
-        uint256 pendingReward = (annualReward * stakingDuration) / 365 days;
-        
-        // Check if there are enough rewards in the pool
-        uint256 availableRewards = getAvailableRewards();
-        return pendingReward > availableRewards ? availableRewards : pendingReward;
-    }
-
-    /// @notice Gets available rewards in the pool
-    /// @return Available reward amount
-    function getAvailableRewards() public view returns (uint256) {
-        uint256 contractBalance = platformToken.balanceOf(address(this));
-        return contractBalance > totalUserDeposits ? contractBalance - totalUserDeposits : 0;
-    }
-
-    /// @notice Stakes Platform tokens to gain voting power with reinvestment
+    /// @notice Stakes Platform tokens to gain voting power
     /// @param amount Amount of Platform tokens to stake
     function stake(uint256 amount) external nonReentrant {
         require(amount > 0, "Zero amount");
-        require(platformToken.balanceOf(msg.sender) >= amount, "Insufficient balance");
 
-        // If user already has staked tokens, unstake them first to get rewards
-        uint256 currentStaked = stakedAmount[msg.sender];
-        uint256 rewards = 0;
-        
-        if (currentStaked > 0) {
-            rewards = calculatePendingRewards(msg.sender);
-            // Internal unstake without transferring tokens
-            totalUserDeposits -= currentStaked;
-        }
+        AddressBook _addressBook = addressBook;
 
-        // Transfer new tokens from user
+        PlatformToken platformToken = _addressBook.platformToken();
+
         platformToken.safeTransferFrom(msg.sender, address(this), amount);
-        
-        // Calculate total amount to stake (new amount + previous stake + rewards)
-        uint256 totalToStake = amount + currentStaked + rewards;
-        
-        // Update user's staked amount and timestamp
-        stakedAmount[msg.sender] = totalToStake;
-        stakingTimestamp[msg.sender] = block.timestamp;
-        
-        // Update totals
-        totalUserDeposits += totalToStake;
 
-        EventEmitter eventEmitter = addressBook.eventEmitter();
-        eventEmitter.emitDaoStaking_TokensStaked(
+        accruedPoints[msg.sender] += getNowStakePoints(msg.sender);
+
+        uint256 newStakedAmount = stakedAmount[msg.sender] + amount;
+        stakedAmount[msg.sender] = newStakedAmount;
+        totalUserDeposits += amount;
+
+        nowStakeTime[msg.sender] = block.timestamp;
+
+        _addressBook.eventEmitter().emitDaoStaking_TokensStaked(
             msg.sender,
             amount,
-            stakedAmount[msg.sender]
+            newStakedAmount,
+            accruedPoints[msg.sender]
         );
     }
 
-    /// @notice Unstakes Platform tokens after voting lock period with reinvestment logic
+    /// @notice Unstakes Platform tokens after voting lock period
     /// @param amount Amount of Platform tokens to unstake
     function unstake(uint256 amount) external nonReentrant {
         require(amount > 0, "Zero amount");
         require(stakedAmount[msg.sender] >= amount, "Insufficient staked amount");
-        require(
-            block.timestamp >= votingLockTimestamp[msg.sender],
-            "Voting lock period not met"
-        );
+        require(block.timestamp >= votingLockTimestamp[msg.sender], "Voting lock period not met");
 
-        uint256 currentStaked = stakedAmount[msg.sender];
-        uint256 rewards = calculatePendingRewards(msg.sender);
-        uint256 totalWithRewards = currentStaked + rewards;
+        uint256 remaining = stakedAmount[msg.sender] - amount;
 
-        EventEmitter eventEmitter = addressBook.eventEmitter();
+        accruedPoints[msg.sender] += getNowStakePoints(msg.sender);
 
-        if (amount >= currentStaked) {
-            // User wants to withdraw everything - give them all tokens + rewards
-            stakedAmount[msg.sender] = 0;
-            totalUserDeposits -= currentStaked;
-            
-            platformToken.safeTransfer(msg.sender, totalWithRewards);
-            
-            eventEmitter.emitDaoStaking_TokensUnstaked(
-                msg.sender,
-                totalWithRewards,
-                rewards,
-                0
-            );
-        } else {
-            // User wants to withdraw partially - reinvest rewards and remainder
-            uint256 toWithdraw = amount;
-            uint256 toReinvest = totalWithRewards - amount;
-            
-            // Update user's staked amount and reset timestamp for reinvestment
-            stakedAmount[msg.sender] = toReinvest;
-            stakingTimestamp[msg.sender] = block.timestamp;
-            
-            // Update totals
-            totalUserDeposits = totalUserDeposits - currentStaked + toReinvest;
-            
-            platformToken.safeTransfer(msg.sender, toWithdraw);
-            
-            eventEmitter.emitDaoStaking_TokensUnstaked(
-                msg.sender,
-                toWithdraw,
-                rewards,
-                stakedAmount[msg.sender]
-            );
-        }
+        stakedAmount[msg.sender] = remaining;
+        totalUserDeposits -= amount;
+
+        nowStakeTime[msg.sender] = block.timestamp;
+
+        AddressBook _addressBook = addressBook;
+
+        _addressBook.platformToken().safeTransfer(msg.sender, amount);
+
+        _addressBook.eventEmitter().emitDaoStaking_TokensUnstaked(msg.sender, amount, remaining, accruedPoints[msg.sender]);
     }
 
     /// @notice Gets the voting power for a specific user
@@ -193,9 +126,41 @@ contract DaoStaking is UpgradeableContract, ReentrancyGuard {
     /// @dev This should be used for quorum calculations instead of just staked amount
     /// @return Total token supply
     function getTotalVotingPower() external view returns (uint256) {
-        return platformToken.totalSupply();
+        return addressBook.platformToken().totalSupply();
     }
 
+    /// @notice Points accrued by the user's current open period
+    /// @param user Address of the user to check
+    /// @return Points accrued since the period started
+    function getNowStakePoints(address user) public view returns (uint256) {
+        return (stakedAmount[user] * (block.timestamp - nowStakeTime[user])) / 365 days;
+    }
+
+    /// @notice Total points ever accrued by the user
+    /// @param user Address of the user to check
+    /// @return Finalized points plus the current open period
+    function getTotalPoints(address user) public view returns (uint256) {
+        return accruedPoints[user] + getNowStakePoints(user);
+    }
+
+    /// @notice Points the user can still burn in a rewards round
+    /// @param user Address of the user to check
+    /// @return Accrued points minus the points already burned
+    function getAvailablePoints(address user) public view returns (uint256) {
+        return getTotalPoints(user) - burnedPoints[user];
+    }
+
+    /// @notice Burns points when the treasury pays out a claim
+    /// @dev Only the treasury may call this; it runs inside the claim transaction
+    /// @param user Address of the user whose points are burned
+    /// @param amount Amount of points to burn
+    function burnPoints(address user, uint256 amount) external {
+        require(msg.sender == address(addressBook.treasury()), "Only treasury");
+        require(amount > 0, "Zero amount");
+        require(amount <= getAvailablePoints(user), "Insufficient points");
+
+        burnedPoints[user] += amount;
+    }
 
     function uniqueContractId() public pure override returns (bytes32) {
         return keccak256("DaoStaking");

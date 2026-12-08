@@ -14,7 +14,9 @@ import {
   Config,
   Config__factory,
 } from '../../../typechain-types/index.js'
-import { ethers, networkHelpers, deployments, deployAll } from '../../utils/fixture.js'
+import { createFixture } from '../../utils/fixture.js'
+
+const { ethers, networkHelpers, deployments, deployAll } = await createFixture()
 
 describe('DaoStaking Contract Unit Tests', () => {
   let daoStaking: DaoStaking
@@ -93,7 +95,7 @@ describe('DaoStaking Contract Unit Tests', () => {
   describe('Initialization', () => {
     it('should initialize with correct parameters', async () => {
       expect(await daoStaking.addressBook()).to.equal(await addressBook.getAddress())
-      expect(await daoStaking.platformToken()).to.equal(await platformToken.getAddress())
+      expect(await addressBook.platformToken()).to.equal(await platformToken.getAddress())
       expect(await daoStaking.totalUserDeposits()).to.equal(0)
     })
   })
@@ -115,7 +117,8 @@ describe('DaoStaking Contract Unit Tests', () => {
           await daoStaking.getAddress(),
           user1.address,
           STAKE_AMOUNT,
-          STAKE_AMOUNT
+          STAKE_AMOUNT,
+          0n
         )
 
       expect(await daoStaking.stakedAmount(user1.address)).to.equal(STAKE_AMOUNT)
@@ -154,10 +157,14 @@ describe('DaoStaking Contract Unit Tests', () => {
 
     it('should revert when user has insufficient balance', async () => {
       const userBalance = await platformToken.balanceOf(user1.address)
-      
+
+      // Allowance must not be the limiting factor, otherwise ERC20 reverts on it first.
+      await platformToken.connect(user1).approve(await daoStaking.getAddress(), ethers.MaxUint256)
+
+      // The balance check lives in ERC20._transfer, which reverts with a custom error.
       await expect(
         daoStaking.connect(user1).stake(userBalance + 1n)
-      ).to.be.revertedWith('Insufficient balance')
+      ).to.be.revertedWithCustomError(platformToken, 'ERC20InsufficientBalance')
     })
 
     it('should revert when user has insufficient allowance', async () => {
@@ -257,8 +264,8 @@ describe('DaoStaking Contract Unit Tests', () => {
           await daoStaking.getAddress(),
           user1.address,
           unstakeAmount,
-          0, // No rewards since no time passed
-          STAKE_AMOUNT - unstakeAmount
+          STAKE_AMOUNT - unstakeAmount,
+          0n
         )
 
       expect(await daoStaking.stakedAmount(user1.address)).to.equal(STAKE_AMOUNT - unstakeAmount)
@@ -496,7 +503,8 @@ describe('DaoStaking Contract Unit Tests', () => {
           await daoStaking.getAddress(),
           user1.address,
           STAKE_AMOUNT,
-          STAKE_AMOUNT
+          STAKE_AMOUNT,
+          0n
         )
     })
 
@@ -510,9 +518,31 @@ describe('DaoStaking Contract Unit Tests', () => {
           await daoStaking.getAddress(),
           user1.address,
           unstakeAmount,
-          0,
-          STAKE_AMOUNT - unstakeAmount
+          STAKE_AMOUNT - unstakeAmount,
+          0n
         )
+    })
+
+    it('should emit the accrued points the contract closed the period with', async () => {
+      await platformToken.connect(user1).approve(await daoStaking.getAddress(), STAKE_AMOUNT + 1n)
+      await daoStaking.connect(user1).stake(STAKE_AMOUNT)
+
+      const oneYear = 365 * 24 * 60 * 60
+      await networkHelpers.time.increase(oneYear)
+
+      // One full year on STAKE_AMOUNT earns exactly STAKE_AMOUNT points
+      // (staked * 365 days / 365 days), and the event carries the total.
+      await expect(daoStaking.connect(user1).stake(1))
+        .to.emit(eventEmitter, 'DaoStaking_TokensStaked')
+        .withArgs(
+          await daoStaking.getAddress(),
+          user1.address,
+          1,
+          STAKE_AMOUNT + 1n,
+          STAKE_AMOUNT
+        )
+
+      expect(await daoStaking.accruedPoints(user1.address)).to.equal(STAKE_AMOUNT)
     })
 
     it('should emit DaoStaking_TokensLocked event on lock', async () => {
@@ -537,7 +567,7 @@ describe('DaoStaking Contract Unit Tests', () => {
       
       await expect(daoStaking.connect(user1).stake(1))
         .to.emit(eventEmitter, 'DaoStaking_TokensStaked')
-        .withArgs(await daoStaking.getAddress(), user1.address, 1, 1)
+        .withArgs(await daoStaking.getAddress(), user1.address, 1, 1, 0n)
 
       expect(await daoStaking.stakedAmount(user1.address)).to.equal(1)
     })
@@ -577,217 +607,89 @@ describe('DaoStaking Contract Unit Tests', () => {
       expect(await addressBook.daoStaking()).to.equal(await daoStaking.getAddress())
       
       // Verify platform token connection
-      expect(await daoStaking.platformToken()).to.equal(await platformToken.getAddress())
+      expect(await addressBook.platformToken()).to.equal(await platformToken.getAddress())
     })
   })
 
-  describe('Reward System', () => {
-    const REWARD_DEPOSIT = ethers.parseEther('5000') // 5000 tokens for rewards
-    
+  describe('Rewards moved to Treasury', () => {
+    const YEAR = 365 * 24 * 60 * 60
+
     beforeEach(async () => {
-      // Setup users with tokens
       await platformToken.connect(user1).approve(await daoStaking.getAddress(), STAKE_AMOUNT)
       await platformToken.connect(user2).approve(await daoStaking.getAddress(), STAKE_AMOUNT)
-      
-      // Deposit some rewards to the contract (simulate external deposit)
-      await platformToken.connect(testOwner).transfer(await daoStaking.getAddress(), REWARD_DEPOSIT)
     })
 
-    it('should calculate available rewards correctly', async () => {
-      // Initially no user deposits, so all contract balance is available for rewards
-      expect(await daoStaking.getAvailableRewards()).to.equal(REWARD_DEPOSIT)
-      
-      // After user stakes, available rewards should decrease
+    it('should no longer expose a local reward calculation', async () => {
+      // The reward maths lives in Treasury; DaoStaking keeps staking only.
+      expect((daoStaking as unknown as Record<string, unknown>).calculatePendingRewards).to.be.undefined
+      expect((daoStaking as unknown as Record<string, unknown>).getAvailableRewards).to.be.undefined
+    })
+
+    it('should have a treasury wired in the address book', async () => {
+      const treasuryAddress = await addressBook.treasury()
+      expect(treasuryAddress).to.not.equal(ethers.ZeroAddress)
+    })
+
+    it('should update totalUserDeposits correctly on stake and unstake', async () => {
+      expect(await daoStaking.totalUserDeposits()).to.equal(0)
+
       await daoStaking.connect(user1).stake(STAKE_AMOUNT)
-      expect(await daoStaking.getAvailableRewards()).to.equal(REWARD_DEPOSIT)
-    })
+      expect(await daoStaking.totalUserDeposits()).to.equal(STAKE_AMOUNT)
 
-    it('should calculate pending rewards based on time and annual rate', async () => {
-      // Stake tokens
-      await daoStaking.connect(user1).stake(STAKE_AMOUNT)
-      
-      // Initially no rewards (just staked)
-      expect(await daoStaking.calculatePendingRewards(user1.address)).to.equal(0)
-      
-      // Fast forward 30 days
-      await networkHelpers.time.increase(30 * 24 * 60 * 60)
-      
-      // Calculate expected rewards: 1000 tokens * 10% annual rate * 30/365 days
-      const annualRate = await config.daoStakingAnnualRewardRate() // 1000 = 10%
-      const expectedReward = (STAKE_AMOUNT * annualRate * 30n) / (10000n * 365n)
-      
-      const pendingRewards = await daoStaking.calculatePendingRewards(user1.address)
-      expect(pendingRewards).to.be.closeTo(expectedReward, ethers.parseEther('1')) // Allow 1 token tolerance
-    })
+      await daoStaking.connect(user2).stake(STAKE_AMOUNT / 2n)
+      expect(await daoStaking.totalUserDeposits()).to.equal(STAKE_AMOUNT + STAKE_AMOUNT / 2n)
 
-    it('should limit rewards to available pool', async () => {
-      // Stake a large amount
-      const largeStake = ethers.parseEther('100000')
-      await platformToken.connect(testOwner).transfer(user1.address, largeStake)
-      await platformToken.connect(user1).approve(await daoStaking.getAddress(), largeStake)
-      await daoStaking.connect(user1).stake(largeStake)
-      
-      // Fast forward 1 year
-      await networkHelpers.time.increase(365 * 24 * 60 * 60)
-      
-      // Pending rewards should be limited to available rewards
-      const pendingRewards = await daoStaking.calculatePendingRewards(user1.address)
-      const availableRewards = await daoStaking.getAvailableRewards()
-      
-      expect(pendingRewards).to.equal(availableRewards)
-    })
-
-    it('should reinvest rewards when staking again', async () => {
-      // Initial stake
-      await daoStaking.connect(user1).stake(STAKE_AMOUNT)
-      
-      // Fast forward to accumulate rewards
-      await networkHelpers.time.increase(30 * 24 * 60 * 60)
-      
-      const pendingRewards = await daoStaking.calculatePendingRewards(user1.address)
-      expect(pendingRewards).to.be.gt(0)
-      
-      // Stake again - should reinvest rewards
-      const additionalStake = ethers.parseEther('500')
-      await platformToken.connect(user1).approve(await daoStaking.getAddress(), additionalStake)
-      await daoStaking.connect(user1).stake(additionalStake)
-      
-      // User's staked amount should include original stake + additional stake + rewards
-      const expectedTotal = STAKE_AMOUNT + additionalStake + pendingRewards
-      expect(await daoStaking.stakedAmount(user1.address)).to.equal(expectedTotal)
-    })
-
-    it('should handle full unstake with rewards', async () => {
-      // Stake tokens
-      await daoStaking.connect(user1).stake(STAKE_AMOUNT)
-      
-      // Fast forward to accumulate rewards
-      await networkHelpers.time.increase(60 * 24 * 60 * 60) // 60 days
-      
-      const pendingRewards = await daoStaking.calculatePendingRewards(user1.address)
-      const initialBalance = await platformToken.balanceOf(user1.address)
-      
-      // Unstake all tokens
-      await expect(daoStaking.connect(user1).unstake(STAKE_AMOUNT))
-        .to.emit(eventEmitter, 'DaoStaking_TokensUnstaked')
-        .withArgs(
-          await daoStaking.getAddress(),
-          user1.address,
-          STAKE_AMOUNT + pendingRewards, // Total withdrawn
-          pendingRewards, // Rewards received
-          0 // New voting power
-        )
-      
-      // User should receive original stake + rewards
-      expect(await platformToken.balanceOf(user1.address)).to.equal(
-        initialBalance + STAKE_AMOUNT + pendingRewards
+      await daoStaking.connect(user1).unstake(STAKE_AMOUNT / 4n)
+      expect(await daoStaking.totalUserDeposits()).to.equal(
+        STAKE_AMOUNT + STAKE_AMOUNT / 2n - STAKE_AMOUNT / 4n,
       )
+    })
+
+    it('should accumulate the stake on a second deposit instead of reinvesting', async () => {
+      await daoStaking.connect(user1).stake(STAKE_AMOUNT)
+      await networkHelpers.time.increase(YEAR)
+
+      const additional = ethers.parseEther('500')
+      await platformToken.connect(user1).approve(await daoStaking.getAddress(), additional)
+      await daoStaking.connect(user1).stake(additional)
+
+      // No rewards are reinvested any more: the stake is exactly what was deposited.
+      expect(await daoStaking.stakedAmount(user1.address)).to.equal(STAKE_AMOUNT + additional)
+    })
+
+    it('should transfer exactly the unstaked amount, without rewards on top', async () => {
+      await daoStaking.connect(user1).stake(STAKE_AMOUNT)
+      await networkHelpers.time.increase(YEAR)
+
+      const before = await platformToken.balanceOf(user1.address)
+      await daoStaking.connect(user1).unstake(STAKE_AMOUNT)
+
+      expect(await platformToken.balanceOf(user1.address)).to.equal(before + STAKE_AMOUNT)
       expect(await daoStaking.stakedAmount(user1.address)).to.equal(0)
     })
 
-    it('should handle partial unstake with reinvestment', async () => {
-      // Stake tokens
+    it('should keep the remaining stake on a partial unstake', async () => {
       await daoStaking.connect(user1).stake(STAKE_AMOUNT)
-      
-      // Fast forward to accumulate rewards
-      await networkHelpers.time.increase(60 * 24 * 60 * 60) // 60 days
-      
-      const pendingRewards = await daoStaking.calculatePendingRewards(user1.address)
-      const initialBalance = await platformToken.balanceOf(user1.address)
-      const unstakeAmount = STAKE_AMOUNT / 2n // Unstake half
-      
-      // Partial unstake
-      await expect(daoStaking.connect(user1).unstake(unstakeAmount))
+      await networkHelpers.time.increase(YEAR)
+
+      await daoStaking.connect(user1).unstake(STAKE_AMOUNT / 2n)
+
+      expect(await daoStaking.stakedAmount(user1.address)).to.equal(STAKE_AMOUNT / 2n)
+      expect(await daoStaking.totalUserDeposits()).to.equal(STAKE_AMOUNT / 2n)
+    })
+
+    it('should emit unstaked with the remaining power', async () => {
+      await daoStaking.connect(user1).stake(STAKE_AMOUNT)
+
+      await expect(daoStaking.connect(user1).unstake(STAKE_AMOUNT / 4n))
         .to.emit(eventEmitter, 'DaoStaking_TokensUnstaked')
         .withArgs(
           await daoStaking.getAddress(),
           user1.address,
-          unstakeAmount, // Amount withdrawn
-          pendingRewards, // Rewards received
-          STAKE_AMOUNT - unstakeAmount + pendingRewards // New voting power (remaining + rewards)
+          STAKE_AMOUNT / 4n,
+          STAKE_AMOUNT - STAKE_AMOUNT / 4n,
+          0n
         )
-      
-      // User should receive only the unstaked amount
-      expect(await platformToken.balanceOf(user1.address)).to.equal(initialBalance + unstakeAmount)
-      
-      // Remaining stake should include rewards
-      expect(await daoStaking.stakedAmount(user1.address)).to.equal(
-        STAKE_AMOUNT - unstakeAmount + pendingRewards
-      )
-    })
-
-    it('should reset staking timestamp on reinvestment', async () => {
-      // Stake tokens
-      await daoStaking.connect(user1).stake(STAKE_AMOUNT)
-      const initialTimestamp = await daoStaking.stakingTimestamp(user1.address)
-      
-      // Fast forward
-      await networkHelpers.time.increase(30 * 24 * 60 * 60)
-      
-      // Stake again (should reset timestamp)
-      const additionalStake = ethers.parseEther('100')
-      await platformToken.connect(user1).approve(await daoStaking.getAddress(), additionalStake)
-      await daoStaking.connect(user1).stake(additionalStake)
-      
-      const newTimestamp = await daoStaking.stakingTimestamp(user1.address)
-      expect(newTimestamp).to.be.gt(initialTimestamp)
-    })
-
-    it('should handle multiple users with different reward rates', async () => {
-      // User1 stakes first
-      await daoStaking.connect(user1).stake(STAKE_AMOUNT)
-      
-      // Fast forward 30 days
-      await networkHelpers.time.increase(30 * 24 * 60 * 60)
-      
-      // User2 stakes later
-      await daoStaking.connect(user2).stake(STAKE_AMOUNT / 2n)
-      
-      // Fast forward another 30 days
-      await networkHelpers.time.increase(30 * 24 * 60 * 60)
-      
-      // User1 should have 60 days of rewards, User2 should have 30 days
-      const user1Rewards = await daoStaking.calculatePendingRewards(user1.address)
-      const user2Rewards = await daoStaking.calculatePendingRewards(user2.address)
-      
-      expect(user1Rewards).to.be.gt(user2Rewards)
-      
-      // User1 rewards should be approximately 4x User2 rewards (2x time, 2x amount)
-      expect(user1Rewards).to.be.closeTo(user2Rewards * 4n, ethers.parseEther('10'))
-    })
-
-    it('should handle zero rewards when no time has passed', async () => {
-      await daoStaking.connect(user1).stake(STAKE_AMOUNT)
-      
-      // Immediately check rewards
-      expect(await daoStaking.calculatePendingRewards(user1.address)).to.equal(0)
-    })
-
-    it('should handle rewards when annual rate is zero', async () => {
-      // Set annual reward rate to 0
-      await config.connect(governance).updateDaoStakingAnnualRewardRate(0)
-      
-      await daoStaking.connect(user1).stake(STAKE_AMOUNT)
-      await networkHelpers.time.increase(365 * 24 * 60 * 60) // 1 year
-      
-      expect(await daoStaking.calculatePendingRewards(user1.address)).to.equal(0)
-    })
-
-    it('should update totalUserDeposits correctly', async () => {
-      expect(await daoStaking.totalUserDeposits()).to.equal(0)
-      
-      // First user stakes
-      await daoStaking.connect(user1).stake(STAKE_AMOUNT)
-      expect(await daoStaking.totalUserDeposits()).to.equal(STAKE_AMOUNT)
-      
-      // Second user stakes
-      await daoStaking.connect(user2).stake(STAKE_AMOUNT / 2n)
-      expect(await daoStaking.totalUserDeposits()).to.equal(STAKE_AMOUNT + STAKE_AMOUNT / 2n)
-      
-      // First user unstakes partially
-      await daoStaking.connect(user1).unstake(STAKE_AMOUNT / 4n)
-      // totalUserDeposits should reflect the remaining staked amount
-      expect(await daoStaking.totalUserDeposits()).to.be.gt(STAKE_AMOUNT)
     })
   })
 })

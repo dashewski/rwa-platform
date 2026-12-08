@@ -45,6 +45,7 @@ contract Factory is UpgradeableContract, ReentrancyGuard {
     }
 
     function deployRWA(
+        address feeToken,
         uint256 createRWAFee,
         string calldata entityId,
         string calldata entityOwnerId,
@@ -64,41 +65,32 @@ contract Factory is UpgradeableContract, ReentrancyGuard {
         require(signers.length == signatures.length, "Signers and signatures length mismatch");
         require(signers.length >= config.minSignersRequired(), "Insufficient signatures");
 
+        require(config.allowedFeeTokens(feeToken), "Fee token not allowed");
         require(
-            createRWAFee >= config.createRWAFeeMin() && createRWAFee <= config.createRWAFeeMax(),
+            createRWAFee >= config.createRWAFeeMin(feeToken) && createRWAFee <= config.createRWAFeeMax(feeToken),
             "RWA fee out of allowed range"
         );
 
-        uint256 feeAmount = createRWAFee * 10 ** IERC20Metadata(address(config.holdToken())).decimals();
-        config.holdToken().transferFrom(
+        uint256 feeAmount = createRWAFee * 10 ** IERC20Metadata(feeToken).decimals();
+        IERC20(feeToken).transferFrom(
             msg.sender,
             address(_addressBook.treasury()),
             feeAmount
         );
 
-        // Emit fee collection event
-        _addressBook.eventEmitter().emitFactory_CreateRWAFeeCollected(
-            msg.sender,
-            feeAmount,
-            address(config.holdToken())
-        );
-
         bytes32 messageHash = MessageHashUtils.toEthSignedMessageHash(
             keccak256(
                 abi.encodePacked(
-                    keccak256(
-                        abi.encodePacked(
-                            block.chainid,
-                            address(this),
-                            msg.sender,
-                            "deployRWA",
-                            createRWAFee,
-                            entityId,
-                            entityOwnerId,
-                            entityOwnerType,
-                            owner
-                        )
-                    ),
+                    block.chainid,
+                    address(this),
+                    msg.sender,
+                    "deployRWA",
+                    feeToken,
+                    createRWAFee,
+                    entityId,
+                    entityOwnerId,
+                    entityOwnerType,
+                    owner,
                     expired
                 )
             )
@@ -111,11 +103,19 @@ contract Factory is UpgradeableContract, ReentrancyGuard {
         _addressBook.addRWA(rwa);
         rwa.initialize(msg.sender, owner, entityId, entityOwnerId, entityOwnerType);
 
+        _addressBook.eventEmitter().emitFactory_CreateRWAFeeCollected(
+            msg.sender,
+            feeAmount,
+            feeToken,
+            proxy
+        );
+
         deployedRWAs[entityId] = true;
         return proxy;
     }
 
     function deployPool(
+        address holdToken,
         uint256 createPoolFeeRatio,
         string calldata entityId,
         RWA rwa,
@@ -151,6 +151,8 @@ contract Factory is UpgradeableContract, ReentrancyGuard {
         require(signers.length >= config.minSignersRequired(), "Insufficient signatures");
 
         require(_addressBook.isRWA(address(rwa)), "RWA not registered in system");
+
+        require(config.allowedFeeTokens(holdToken), "Hold token not allowed");
 
         require(
             createPoolFeeRatio >= config.createPoolFeeRatioMin() &&
@@ -308,52 +310,42 @@ contract Factory is UpgradeableContract, ReentrancyGuard {
             "Factory: incoming tranches must equal total expected amount"
         );
 
-        IERC20 holdToken = config.holdToken();
+        IERC20 poolHoldToken = IERC20(holdToken);
         uint256 poolFeeAmount = (expectedHoldAmount * createPoolFeeRatio) / 10000;
-        holdToken.transferFrom(
+        poolHoldToken.transferFrom(
             msg.sender,
             address(_addressBook.treasury()),
             poolFeeAmount
         );
 
-        // Emit fee collection event
-        _addressBook.eventEmitter().emitFactory_CreatePoolFeeCollected(
-            msg.sender,
-            poolFeeAmount,
-            address(holdToken)
-        );
-
         bytes32 messageHash = MessageHashUtils.toEthSignedMessageHash(
             keccak256(
                 abi.encodePacked(
-                    keccak256(
-                        abi.encodePacked(
-                            block.chainid,
-                            address(this),
-                            msg.sender,
-                            "deployPool",
-                            createPoolFeeRatio,
-                            entityId,
-                            address(rwa),
-                            expectedHoldAmount,
-                            expectedRwaAmount,
-                            priceImpactPercent,
-                            rewardPercent,
-                            entryPeriodStart,
-                            entryPeriodExpired,
-                            completionPeriodExpired,
-                            entryFeePercent,
-                            exitFeePercent,
-                            fixedSell,
-                            allowEntryBurn,
-                            awaitCompletionExpired,
-                            floatingOutTranchesTimestamps,
-                            outgoingTranches,
-                            outgoingTranchTimestamps,
-                            incomingTranches,
-                            incomingTrancheExpired
-                        )
-                    ),
+                    block.chainid,
+                    address(this),
+                    msg.sender,
+                    "deployPool",
+                    holdToken,
+                    createPoolFeeRatio,
+                    entityId,
+                    address(rwa),
+                    expectedHoldAmount,
+                    expectedRwaAmount,
+                    priceImpactPercent,
+                    rewardPercent,
+                    entryPeriodStart,
+                    entryPeriodExpired,
+                    completionPeriodExpired,
+                    entryFeePercent,
+                    exitFeePercent,
+                    fixedSell,
+                    allowEntryBurn,
+                    awaitCompletionExpired,
+                    floatingOutTranchesTimestamps,
+                    outgoingTranches,
+                    outgoingTranchTimestamps,
+                    incomingTranches,
+                    incomingTrancheExpired,
                     expired
                 )
             )
@@ -375,7 +367,7 @@ contract Factory is UpgradeableContract, ReentrancyGuard {
 
         Pool(proxy).initialize(
             msg.sender, // deployer
-            address(config.holdToken()),
+            holdToken,
             address(rwa),
             rwaId,
             entityId,
@@ -401,6 +393,14 @@ contract Factory is UpgradeableContract, ReentrancyGuard {
             outgoingTranchTimestamps,
             incomingTranches,
             incomingTrancheExpired
+        );
+
+        _addressBook.eventEmitter().emitFactory_CreatePoolFeeCollected(
+            msg.sender,
+            poolFeeAmount,
+            holdToken,
+            address(rwa),
+            proxy
         );
 
         deployedPools[entityId] = true;

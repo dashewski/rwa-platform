@@ -80,6 +80,7 @@ contract EventEmitter is UpgradeableContract {
         bool targetReached,
         string businessId,
         string poolId,
+        address rwaAddress,
         address holdToken
     );
 
@@ -103,6 +104,7 @@ contract EventEmitter is UpgradeableContract {
         bool targetReached,
         string businessId,
         string poolId,
+        address rwaAddress,
         address holdToken
     );
 
@@ -250,6 +252,7 @@ contract EventEmitter is UpgradeableContract {
         bool targetReached,
         string memory businessId,
         string memory poolId,
+        address rwaAddress,
         address holdToken
     ) external {
         addressBook.requireProtocolContract(msg.sender);
@@ -264,6 +267,7 @@ contract EventEmitter is UpgradeableContract {
             targetReached,
             businessId,
             poolId,
+            rwaAddress,
             holdToken
         );
     }
@@ -294,6 +298,7 @@ contract EventEmitter is UpgradeableContract {
         bool targetReached,
         string memory businessId,
         string memory poolId,
+        address rwaAddress,
         address holdToken
     ) external {
         addressBook.requireProtocolContract(msg.sender);
@@ -310,6 +315,7 @@ contract EventEmitter is UpgradeableContract {
             targetReached,
             businessId,
             poolId,
+            rwaAddress,
             holdToken
         );
     }
@@ -447,15 +453,16 @@ contract EventEmitter is UpgradeableContract {
         address indexed emittedFrom,
         address indexed staker,
         uint256 amount,
-        uint256 newVotingPower
+        uint256 newVotingPower,
+        uint256 newAccruedPoints
     );
 
     event DaoStaking_TokensUnstaked(
         address indexed emittedFrom,
         address indexed staker,
         uint256 amount,
-        uint256 rewardsReceived,
-        uint256 newVotingPower
+        uint256 newVotingPower,
+        uint256 newAccruedPoints
     );
 
     event DaoStaking_TokensLocked(
@@ -463,6 +470,36 @@ contract EventEmitter is UpgradeableContract {
         address indexed user,
         uint256 unlockTimestamp
     );
+
+    // --- Treasury Rewards Round Events Start ---
+
+    event Treasury_RoundOpened(
+        address indexed emittedFrom,
+        uint256 indexed roundId,
+        address indexed token,
+        uint256 totalTokenAmount,
+        uint256 totalPointsAmount,
+        uint256 deadline
+    );
+
+    event Treasury_RoundClaimed(
+        address indexed emittedFrom,
+        uint256 indexed roundId,
+        address indexed user,
+        address token,
+        uint256 burned,
+        uint256 paid
+    );
+
+    event Treasury_RoundStopped(
+        address indexed emittedFrom,
+        uint256 indexed roundId,
+        uint256 burnedPointsAmount,
+        uint256 burnedTokenAmount,
+        uint256 stoppedAt
+    );
+
+    // --- Treasury Rewards Round Events End ---
 
     event Timelock_TransactionQueued(
         address indexed emittedFrom,
@@ -564,20 +601,21 @@ contract EventEmitter is UpgradeableContract {
     function emitDaoStaking_TokensStaked(
         address staker,
         uint256 amount,
-        uint256 newVotingPower
+        uint256 newVotingPower,
+        uint256 newAccruedPoints
     ) external {
         addressBook.requireProtocolContract(msg.sender);
-        emit DaoStaking_TokensStaked(msg.sender, staker, amount, newVotingPower);
+        emit DaoStaking_TokensStaked(msg.sender, staker, amount, newVotingPower, newAccruedPoints);
     }
 
     function emitDaoStaking_TokensUnstaked(
         address staker,
         uint256 amount,
-        uint256 rewardsReceived,
-        uint256 newVotingPower
+        uint256 newVotingPower,
+        uint256 newAccruedPoints
     ) external {
         addressBook.requireProtocolContract(msg.sender);
-        emit DaoStaking_TokensUnstaked(msg.sender, staker, amount, rewardsReceived, newVotingPower);
+        emit DaoStaking_TokensUnstaked(msg.sender, staker, amount, newVotingPower, newAccruedPoints);
     }
 
     function emitDaoStaking_TokensLocked(
@@ -586,6 +624,38 @@ contract EventEmitter is UpgradeableContract {
     ) external {
         addressBook.requireProtocolContract(msg.sender);
         emit DaoStaking_TokensLocked(msg.sender, user, unlockTimestamp);
+    }
+
+    function emitTreasury_RoundOpened(
+        uint256 roundId,
+        address token,
+        uint256 totalTokenAmount,
+        uint256 totalPointsAmount,
+        uint256 deadline
+    ) external {
+        addressBook.requireProtocolContract(msg.sender);
+        emit Treasury_RoundOpened(msg.sender, roundId, token, totalTokenAmount, totalPointsAmount, deadline);
+    }
+
+    function emitTreasury_RoundClaimed(
+        uint256 roundId,
+        address user,
+        address token,
+        uint256 burned,
+        uint256 paid
+    ) external {
+        addressBook.requireProtocolContract(msg.sender);
+        emit Treasury_RoundClaimed(msg.sender, roundId, user, token, burned, paid);
+    }
+
+    function emitTreasury_RoundStopped(
+        uint256 roundId,
+        uint256 burnedPointsAmount,
+        uint256 burnedTokenAmount,
+        uint256 stoppedAt
+    ) external {
+        addressBook.requireProtocolContract(msg.sender);
+        emit Treasury_RoundStopped(msg.sender, roundId, burnedPointsAmount, burnedTokenAmount, stoppedAt);
     }
 
     function emitTimelock_TransactionQueued(
@@ -675,14 +745,17 @@ contract EventEmitter is UpgradeableContract {
         address indexed emittedFrom,
         address indexed sender,
         uint256 amount,
-        address token
+        address feeToken,
+        address rwaAddress
     );
 
     event Factory_CreatePoolFeeCollected(
         address indexed emittedFrom,
         address indexed sender,
         uint256 amount,
-        address token
+        address feeToken,
+        address rwaAddress,
+        address poolAddress
     );
 
     // --- Factory Emitter Functions Start ---
@@ -690,19 +763,29 @@ contract EventEmitter is UpgradeableContract {
     function emitFactory_CreateRWAFeeCollected(
         address sender,
         uint256 amount,
-        address token
+        address feeToken,
+        address rwaAddress
     ) external {
         addressBook.requireProtocolContract(msg.sender);
-        emit Factory_CreateRWAFeeCollected(msg.sender, sender, amount, token);
+        emit Factory_CreateRWAFeeCollected(msg.sender, sender, amount, feeToken, rwaAddress);
     }
 
     function emitFactory_CreatePoolFeeCollected(
         address sender,
         uint256 amount,
-        address token
+        address feeToken,
+        address rwaAddress,
+        address poolAddress
     ) external {
         addressBook.requireProtocolContract(msg.sender);
-        emit Factory_CreatePoolFeeCollected(msg.sender, sender, amount, token);
+        emit Factory_CreatePoolFeeCollected(
+            msg.sender,
+            sender,
+            amount,
+            feeToken,
+            rwaAddress,
+            poolAddress
+        );
     }
 
     // --- Factory Events End ---

@@ -58,16 +58,12 @@ contract ReferralTreasury is UpgradeableContract, ReentrancyGuard {
         bytes32 messageHash = MessageHashUtils.toEthSignedMessageHash(
             keccak256(
                 abi.encodePacked(
-                    keccak256(
-                        abi.encodePacked(
-                            block.chainid,
-                            address(this),
-                            msg.sender,
-                            "withdraw",
-                            token,
-                            amount
-                        )
-                    ),
+                    block.chainid,
+                    address(this),
+                    msg.sender,
+                    "withdraw",
+                    token,
+                    amount,
                     deadline
                 )
             )

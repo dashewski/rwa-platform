@@ -1,8 +1,12 @@
-import { ethers, networkHelpers } from './fixture.js'
 import { HardhatEthersSigner } from '@nomicfoundation/hardhat-ethers/types'
 import { Factory } from '../../typechain-types/index.js'
 import { RWA } from '../../typechain-types/index.js'
 import { BigNumberish } from 'ethers'
+
+type SignDeps = {
+  ethers: any
+  networkHelpers: any
+}
 
 export interface SignatureData {
   expired: number
@@ -12,10 +16,12 @@ export interface SignatureData {
 
 export default class SignaturesUtils {
   public static async signRWADeployment(params: {
+    deps: SignDeps
     entityId: string
     entityOwnerId: string
     entityOwnerType: string
     owner: HardhatEthersSigner
+    feeToken: string
     createRWAFee: bigint
     chainId?: number
     factory: Factory
@@ -24,7 +30,7 @@ export default class SignaturesUtils {
     expireIn?: number
   }): Promise<SignatureData> {
     const {
-      chainId = await ethers.provider.getNetwork().then(n => n.chainId),
+      deps: { ethers, networkHelpers },
       factory,
       user,
       entityId,
@@ -35,26 +41,25 @@ export default class SignaturesUtils {
       expireIn = 3600
     } = params
 
+    const chainId = params.chainId ?? await ethers.provider.getNetwork().then((n: any) => n.chainId)
+
     const expired = (await networkHelpers.time.latest()) + expireIn
 
-    const dataHash = ethers.solidityPackedKeccak256(
-      ['uint256', 'address', 'address', 'string', 'uint256', 'string', 'string', 'string', 'address'],
+    const messageHash = ethers.solidityPackedKeccak256(
+      ['uint256', 'address', 'address', 'string', 'address', 'uint256', 'string', 'string', 'string', 'address', 'uint256'],
       [
         chainId,
         await factory.getAddress(),
         user.address,
         'deployRWA',
+        params.feeToken,
         params.createRWAFee,
         entityId,
         entityOwnerId,
         entityOwnerType,
-        owner.address
+        owner.address,
+        expired
       ]
-    )
-
-    const messageHash = ethers.solidityPackedKeccak256(
-      ['bytes32', 'uint256'],
-      [dataHash, expired]
     )
 
     const signatures = await Promise.all(
@@ -69,11 +74,13 @@ export default class SignaturesUtils {
   }
 
   public static async signPoolDeployment(params: {
+    deps: SignDeps
     chainId?: number
     factory: Factory
     user: HardhatEthersSigner
     signers: HardhatEthersSigner[]
     expireIn?: number
+    holdToken: string
     createPoolFeeRatio: bigint
     entityId: string
     rwa: RWA
@@ -96,7 +103,7 @@ export default class SignaturesUtils {
     incomingTrancheExpired: BigNumberish[]
   }): Promise<SignatureData> {
     const {
-      chainId = await ethers.provider.getNetwork().then(n => n.chainId),
+      deps: { ethers, networkHelpers },
       factory,
       user,
       entityId,
@@ -120,14 +127,17 @@ export default class SignaturesUtils {
       expireIn = 3600
     } = params
 
+    const chainId = params.chainId ?? await ethers.provider.getNetwork().then((n: any) => n.chainId)
+
     const expired = (await networkHelpers.time.latest()) + expireIn
 
-    const dataHash = ethers.solidityPackedKeccak256(
+    const messageHash = ethers.solidityPackedKeccak256(
       [
         'uint256',
         'address',
         'address',
         'string', // "deployPool"
+        'address', // holdToken
         'uint256', // createPoolFeeRatio
         'string',  // entityId
         'address', // rwa
@@ -147,13 +157,15 @@ export default class SignaturesUtils {
         'uint256[]', // outgoingTranches
         'uint256[]', // outgoingTranchTimestamps
         'uint256[]', // incomingTranches
-        'uint256[]'  // incomingTrancheExpired
+        'uint256[]', // incomingTrancheExpired
+        'uint256'   // expired
       ],
       [
         chainId,
         await factory.getAddress(),
         user.address,
         'deployPool',
+        params.holdToken,
         params.createPoolFeeRatio,
         entityId,
         await rwa.getAddress(),
@@ -173,13 +185,9 @@ export default class SignaturesUtils {
         outgoingTranches,
         outgoingTranchTimestamps,
         incomingTranches,
-        incomingTrancheExpired
+        incomingTrancheExpired,
+        expired
       ]
-    )
-
-    const messageHash = ethers.solidityPackedKeccak256(
-      ['bytes32', 'uint256'],
-      [dataHash, expired]
     )
 
     const signatures = await Promise.all(

@@ -659,6 +659,7 @@ contract Pool is UpgradeableContract, ReentrancyGuard {
             _isTargetReached, // use initial value
             parentId,
             entityId,
+            address(rwaToken),
             address(holdToken)
         );
         _eventEmitter.emitPool_AwaitingRwaAmountUpdated(_awaitingRwaAmount);
@@ -753,6 +754,7 @@ contract Pool is UpgradeableContract, ReentrancyGuard {
             isTargetReached,
             parentId,
             entityId,
+            address(rwaToken),
             address(holdToken)
         );
         _eventEmitter.emitPool_AwaitingRwaAmountUpdated(_awaitingRwaAmount);

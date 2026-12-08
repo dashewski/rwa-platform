@@ -12,7 +12,9 @@ import {
   Timelock,
   Timelock__factory,
 } from '../../../typechain-types/index.js'
-import { ethers, networkHelpers, deployments, deployAll } from '../../utils/fixture.js'
+import { createFixture } from '../../utils/fixture.js'
+
+const { ethers, networkHelpers, deployments, deployAll } = await createFixture()
 
 describe('Treasury Contract Unit Tests', () => {
   let treasury: Treasury
@@ -170,6 +172,8 @@ describe('Treasury Contract Unit Tests', () => {
       const treasuryBalance = await treasury.getTokenBalance(await platformToken.getAddress())
       const excessiveAmount = treasuryBalance + 1n
 
+      // withdrawERC20 holds no balance guard of its own: the revert comes from the
+      // token itself when the transfer exceeds what the treasury holds.
       await expect(
         treasury.connect(timelockSigner).withdrawERC20(
           await platformToken.getAddress(),

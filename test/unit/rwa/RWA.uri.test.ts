@@ -15,8 +15,9 @@ import {
 import { HoldToken } from '../../../typechain-types/index.js'
 import { HoldToken__factory } from '../../../typechain-types/index.js'
 import ERC20Minter from '../../utils/ERC20Minter.js'
-import { USDT } from '../../../constants/addresses.js'
-import { ethers, networkHelpers, deployments, deployAll } from '../../utils/fixture.js'
+import { createFixture } from '../../utils/fixture.js'
+
+const { ethers, networkHelpers, deployments, deployAll } = await createFixture()
 
 describe('RWA Token URI Tests', () => {
   let owner: HardhatEthersSigner
@@ -45,26 +46,22 @@ describe('RWA Token URI Tests', () => {
     factory = Factory__factory.connect((await deployments.get('Factory')).address, ethers.provider)
     addressBook = AddressBook__factory.connect((await deployments.get('AddressBook')).address, ethers.provider)
     config = Config__factory.connect((await deployments.get('Config')).address, ethers.provider)
-    holdToken = HoldToken__factory.connect(await config.holdToken(), ethers.provider)
+    holdToken = HoldToken__factory.connect((await deployments.get('HoldToken')).address, ethers.provider)
 
-    await ERC20Minter.mint(await holdToken.getAddress(), productOwner.address, 1000000)
+    await ERC20Minter.mint({ ethers, networkHelpers }, await holdToken.getAddress(), productOwner.address, 1000000)
     await holdToken.connect(productOwner).approve(await factory.getAddress(), ethers.MaxUint256)
 
     // Deploy RWA via factory
     const network = await ethers.provider.getNetwork()
     const expired = Math.floor(Date.now() / 1000) + 3600
-    const createRWAFee = await config.createRWAFeeMin()
+    const createRWAFee = await config.createRWAFeeMin(await holdToken.getAddress())
     const entityId = "test-entity-id"
     const entityOwnerId = "test-owner-id"
     const entityOwnerType = "individual"
     
-    const rwaDataHash = ethers.solidityPackedKeccak256(
-      ['uint256', 'address', 'address', 'string', 'uint256', 'string', 'string', 'string', 'address'],
-      [network.chainId, await factory.getAddress(), productOwner.address, 'deployRWA', createRWAFee, entityId, entityOwnerId, entityOwnerType, productOwner.address]
-    )
     const rwaMessageHash = ethers.solidityPackedKeccak256(
-      ['bytes32', 'uint256'],
-      [rwaDataHash, expired]
+      ['uint256', 'address', 'address', 'string', 'address', 'uint256', 'string', 'string', 'string', 'address', 'uint256'],
+      [network.chainId, await factory.getAddress(), productOwner.address, 'deployRWA', await holdToken.getAddress(), createRWAFee, entityId, entityOwnerId, entityOwnerType, productOwner.address, expired]
     )
 
     const rwaSignatures = [
@@ -75,6 +72,7 @@ describe('RWA Token URI Tests', () => {
     const rwaSigners = [signer1.address, signer2.address, signer3.address]
     
     await factory.connect(productOwner).deployRWA(
+      await holdToken.getAddress(),
       createRWAFee,
       entityId,
       entityOwnerId,
@@ -109,18 +107,19 @@ describe('RWA Token URI Tests', () => {
     const incomingTranches = [expectedHoldAmount + (expectedHoldAmount * rewardPercent / 10000n)]
     const incomingTrancheExpired = [completionPeriodExpired - 86400] // 1 day before completion
 
-    const poolDataHash = ethers.solidityPackedKeccak256(
+    const poolMessageHash = ethers.solidityPackedKeccak256(
       [
-        'uint256', 'address', 'address', 'string', 'uint256', 'string', 'address',
+        'uint256', 'address', 'address', 'string', 'address', 'uint256', 'string', 'address',
         'uint256', 'uint256', 'uint256', 'uint256', 'uint256', 'uint256', 'uint256',
         'uint256', 'uint256', 'bool', 'bool', 'bool', 'bool',
-        'uint256[]', 'uint256[]', 'uint256[]', 'uint256[]'
+        'uint256[]', 'uint256[]', 'uint256[]', 'uint256[]', 'uint256'
       ],
       [
         network.chainId,
         await factory.getAddress(),
         productOwner.address,
         'deployPool',
+        await holdToken.getAddress(),
         createPoolFeeRatio,
         poolEntityId,
         await rwa.getAddress(),
@@ -140,12 +139,9 @@ describe('RWA Token URI Tests', () => {
         outgoingTranches,
         outgoingTranchTimestamps,
         incomingTranches,
-        incomingTrancheExpired
+        incomingTrancheExpired,
+        expired
       ]
-    )
-    const poolMessageHash = ethers.solidityPackedKeccak256(
-      ['bytes32', 'uint256'],
-      [poolDataHash, expired]
     )
 
     const poolSignatures = [
@@ -156,6 +152,7 @@ describe('RWA Token URI Tests', () => {
     const poolSigners = [signer1.address, signer2.address, signer3.address]
 
     await factory.connect(productOwner).deployPool(
+      await holdToken.getAddress(),
       createPoolFeeRatio,
       poolEntityId,
       rwa,

@@ -17,9 +17,19 @@ const devAccounts = Array.from({ length: 20 }, (_, i) => ({
   privateKey: HDNodeWallet.fromPhrase(DEV_MNEMONIC, '', `m/44'/60'/0'/0/${i}`).privateKey,
   balance: DEV_ACCOUNT_BALANCE,
 }));
-const envAccounts = [process.env.DEPLOYER, process.env.SIGNER_1, process.env.SIGNER_2, process.env.SIGNER_3]
-  .filter((privateKey): privateKey is string => typeof privateKey === 'string' && privateKey.length > 0)
-  .map((privateKey) => ({ privateKey, balance: DEV_ACCOUNT_BALANCE }));
+// Private keys for the stand accounts, in order: deployer, signers, faucet.
+// Declared once and used in two shapes below, because hardhat wants different
+// formats per network type: `edr-simulated` takes {privateKey, balance} so it can
+// seed genesis, `http` takes bare key strings because balances live on the node.
+const envPrivateKeys = [
+  process.env.DEPLOYER,
+  process.env.SIGNER_1,
+  process.env.SIGNER_2,
+  process.env.SIGNER_3,
+  process.env.FAUCET_WALLET,
+].filter((privateKey): privateKey is string => typeof privateKey === 'string' && privateKey.length > 0);
+
+const envAccounts = envPrivateKeys.map((privateKey) => ({ privateKey, balance: DEV_ACCOUNT_BALANCE }));
 
 export default defineConfig({
   plugins: [hardhatToolboxMochaEthers, hardhatDeploy],
@@ -71,10 +81,6 @@ export default defineConfig({
         url: 'https://bsc-testnet-rpc.publicnode.com',
       },
     },
-    // Local development node for the backend e2e stand (npx hardhat node).
-    // chainId 97 matches the backend scanner and e2e tests; forking provides the
-    // live testnet USDT mock referenced by Config; interval mining keeps the chain
-    // head growing so scanner confirmations mature even without traffic.
     node: {
       type: 'edr-simulated',
       chainId: 97,
@@ -84,11 +90,18 @@ export default defineConfig({
         auto: true,
         interval: 1000,
       },
-      forking: {
-        url: 'https://bsc-testnet-rpc.publicnode.com',
-        // blockNumber: 134141910
-      },
-      accounts: [...devAccounts, ...envAccounts],
+      accounts: [...envAccounts],
+    },
+    // Attaches to an ALREADY RUNNING `npx hardhat node` over JSON-RPC.
+    // `node` above is the in-process EDR chain that `hardhat node` itself serves:
+    // deploying with `--network node` spawns a SEPARATE VM and never touches the
+    // running server. Only a `type: 'http'` network talks to it.
+    local: {
+      type: 'http',
+      chainType: 'l1',
+      url: 'http://127.0.0.1:8545',
+      chainId: 97,
+      accounts: envPrivateKeys,
     },
     bscTestnet: {
       type: 'http',
@@ -101,6 +114,7 @@ export default defineConfig({
         process.env.SIGNER_1!,
         process.env.SIGNER_2!,
         process.env.SIGNER_3!,
+        process.env.FAUCET_WALLET!,
       ],
     },
   },

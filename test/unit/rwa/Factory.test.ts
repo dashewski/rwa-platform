@@ -19,7 +19,9 @@ import { HoldToken } from '../../../typechain-types/index.js'
 import { HoldToken__factory } from '../../../typechain-types/index.js'
 import ERC20Minter from '../../utils/ERC20Minter.js'
 import SignaturesUtils from '../../utils/SignaturesUtils.js'
-import { ethers, networkHelpers, deployments, deployAll } from '../../utils/fixture.js'
+import { createFixture } from '../../utils/fixture.js'
+
+const { ethers, networkHelpers, deployments, deployAll } = await createFixture()
 
 describe('Factory Contract Tests', () => {
   let owner: HardhatEthersSigner
@@ -48,7 +50,7 @@ describe('Factory Contract Tests', () => {
     factory = Factory__factory.connect((await deployments.get('Factory')).address, ethers.provider)
     addressBook = AddressBook__factory.connect((await deployments.get('AddressBook')).address, ethers.provider)
     config = Config__factory.connect((await deployments.get('Config')).address, ethers.provider)
-    holdToken = HoldToken__factory.connect(await config.holdToken(), ethers.provider)
+    holdToken = HoldToken__factory.connect((await deployments.get('HoldToken')).address, ethers.provider)
     treasury = Treasury__factory.connect((await deployments.get('Treasury')).address, ethers.provider)
     eventEmitter = EventEmitter__factory.connect(
       (await deployments.get('EventEmitter')).address,
@@ -56,7 +58,7 @@ describe('Factory Contract Tests', () => {
     )
 
     
-    await ERC20Minter.mint(await holdToken.getAddress(), user.address, 1000000)
+    await ERC20Minter.mint({ ethers, networkHelpers }, await holdToken.getAddress(), user.address, 1000000)
     await holdToken.connect(user).approve(await factory.getAddress(), ethers.MaxUint256)
 
     initSnapshot = await ethers.provider.send('evm_snapshot', [])
@@ -75,15 +77,17 @@ describe('Factory Contract Tests', () => {
         const entityId = "test_entity"
         const entityOwnerId = "test_owner"
         const entityOwnerType = "test_type"
-        const createRWAFee = await config.createRWAFeeMin()
+        const createRWAFee = await config.createRWAFeeMin(await holdToken.getAddress())
 
         const signData = await SignaturesUtils.signRWADeployment({
+        deps: { ethers, networkHelpers },
           factory,
           user,
           entityId,
           entityOwnerId,
           entityOwnerType,
           owner: user,
+          feeToken: await holdToken.getAddress(),
           createRWAFee,
           signers: [signer1, signer2, signer3]
         })
@@ -94,6 +98,7 @@ describe('Factory Contract Tests', () => {
 
         await expect(
           factory.connect(user).deployRWA(
+            await holdToken.getAddress(),
             createRWAFee,
             entityId,
             entityOwnerId,
@@ -133,19 +138,22 @@ describe('Factory Contract Tests', () => {
       const entityOwnerType = "test_type_new"
       
       beforeEach(async () => {
-        const createRWAFee = await config.createRWAFeeMin()
+        const createRWAFee = await config.createRWAFeeMin(await holdToken.getAddress())
         const signData = await SignaturesUtils.signRWADeployment({
+        deps: { ethers, networkHelpers },
           factory,
           user,
           entityId,
           entityOwnerId,
           entityOwnerType,
           owner: user,
+          feeToken: await holdToken.getAddress(),
           createRWAFee,
           signers: [signer1, signer2, signer3]
         })
 
         await factory.connect(user).deployRWA(
+          await holdToken.getAddress(),
           createRWAFee,
           entityId,
           entityOwnerId,
@@ -196,9 +204,11 @@ describe('Factory Contract Tests', () => {
         const createPoolFeeRatio = await config.createPoolFeeRatioMin()
 
         const poolSignData = await SignaturesUtils.signPoolDeployment({
+        deps: { ethers, networkHelpers },
           factory,
           user,
           signers: [signer1, signer2, signer3],
+          holdToken: await holdToken.getAddress(),
           createPoolFeeRatio,
           entityId,
           rwa,
@@ -223,6 +233,7 @@ describe('Factory Contract Tests', () => {
 
         await expect(
           factory.connect(user).deployPool(
+            await holdToken.getAddress(),
             createPoolFeeRatio,
             entityId,
             rwa,

@@ -2,7 +2,6 @@
 pragma solidity 0.8.28;
 
 import { UpgradeableContract } from "../utils/UpgradeableContract.sol";
-import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import { AddressBook } from "./AddressBook.sol";
 
@@ -16,15 +15,15 @@ contract Config is UpgradeableContract {
     /// @notice Base URI for token metadata
     string public baseMetadataUri;
 
-    /// @notice Token used for holding
-    IERC20 public holdToken;
+    /// @notice Tokens accepted as creation fee token and as pool hold token
+    mapping(address => bool) public allowedFeeTokens;
 
     /// @notice Minimum number of signers required for operations
     uint256 public minSignersRequired;
 
-    /// @notice Fee range for creating RWA (in HOLD tokens)
-    uint256 public createRWAFeeMin;
-    uint256 public createRWAFeeMax;
+    /// @notice Fee range for creating RWA per fee token (in whole tokens)
+    mapping(address => uint256) public createRWAFeeMin;
+    mapping(address => uint256) public createRWAFeeMax;
 
     /// @notice Fee ratio range for creating pool (in basis points, max 10000 = 100%)
     uint256 public createPoolFeeRatioMin;
@@ -100,10 +99,6 @@ contract Config is UpgradeableContract {
     /// @notice Timelock delay for executing proposals (in seconds)
     uint256 public timelockDelay;
 
-    // --- DAO Staking Configuration ---
-    /// @notice Annual reward rate for DAO staking (in basis points, max 10000 = 100%)
-    uint256 public daoStakingAnnualRewardRate;
-
     // --- Liquidity Coefficient Configuration ---
     /// @notice Mapping of price impact percentage (multiplied by 100) to liquidity coefficient
     /// @dev Example: 1 => 13334 means 0.01% => 13334
@@ -115,10 +110,10 @@ contract Config is UpgradeableContract {
     function initialize(
         address initialAddressBook,
         string memory initialBaseMetadataUri,
-        address initialHoldToken,
+        address[] memory initialFeeTokens,
         uint256 initialMinSignersRequired,
-        uint256 initialCreateRWAFeeMin,
-        uint256 initialCreateRWAFeeMax,
+        uint256[] memory initialCreateRWAFeeMin,
+        uint256[] memory initialCreateRWAFeeMax,
         uint256 initialCreatePoolFeeRatioMin,
         uint256 initialCreatePoolFeeRatioMax,
         uint256 initialExpectedHoldAmountMin,
@@ -152,16 +147,19 @@ contract Config is UpgradeableContract {
         uint256 initialQuorumPercentage,
         uint256 initialProposalThreshold,
         uint256 initialTimelockDelay,
-        uint256 initialDaoStakingAnnualRewardRate,
         uint256[] memory initialPriceImpactPercentages,
         uint256[] memory initialCoefficients
     ) external initializer {
         __UpgradeableContract_init();
 
         require(initialAddressBook != address(0), "Invalid address book");
-        require(initialHoldToken != address(0), "Invalid hold token");
+        require(initialFeeTokens.length > 0, "Empty fee tokens");
+        require(
+            initialFeeTokens.length == initialCreateRWAFeeMin.length &&
+                initialFeeTokens.length == initialCreateRWAFeeMax.length,
+            "Fee token arrays length mismatch"
+        );
         require(initialMinSignersRequired > 0, "Invalid min signers required");
-        require(initialCreateRWAFeeMin < initialCreateRWAFeeMax, "Invalid RWA fee range");
         require(initialCreatePoolFeeRatioMin < initialCreatePoolFeeRatioMax, "Invalid pool fee ratio range");
         require(initialCreatePoolFeeRatioMax <= 10000, "Pool fee ratio too high"); // Max 100%
 
@@ -193,11 +191,19 @@ contract Config is UpgradeableContract {
 
         addressBook = AddressBook(initialAddressBook);
         baseMetadataUri = initialBaseMetadataUri;
-        holdToken = IERC20(initialHoldToken);
         minSignersRequired = initialMinSignersRequired;
 
-        createRWAFeeMin = initialCreateRWAFeeMin;
-        createRWAFeeMax = initialCreateRWAFeeMax;
+        for (uint256 i = 0; i < initialFeeTokens.length; i++) {
+            address feeToken = initialFeeTokens[i];
+            require(feeToken != address(0), "Invalid fee token");
+            require(!allowedFeeTokens[feeToken], "Duplicate fee token");
+            require(initialCreateRWAFeeMin[i] < initialCreateRWAFeeMax[i], "Invalid RWA fee range");
+
+            allowedFeeTokens[feeToken] = true;
+            createRWAFeeMin[feeToken] = initialCreateRWAFeeMin[i];
+            createRWAFeeMax[feeToken] = initialCreateRWAFeeMax[i];
+        }
+
         createPoolFeeRatioMin = initialCreatePoolFeeRatioMin;
         createPoolFeeRatioMax = initialCreatePoolFeeRatioMax;
 
@@ -239,10 +245,6 @@ contract Config is UpgradeableContract {
         quorumPercentage = initialQuorumPercentage;
         proposalThreshold = initialProposalThreshold;
         timelockDelay = initialTimelockDelay;
-        
-        // Set DAO staking parameters
-        require(initialDaoStakingAnnualRewardRate <= 10000, "Invalid reward rate"); // Max 100%
-        daoStakingAnnualRewardRate = initialDaoStakingAnnualRewardRate;
 
         // Set initial liquidity coefficients
         require(initialPriceImpactPercentages.length == initialCoefficients.length, "Arrays length mismatch");
@@ -273,12 +275,30 @@ contract Config is UpgradeableContract {
         baseMetadataUri = newBaseMetadataUri;
     }
 
-    /// @notice Updates hold token address
-    /// @param newHoldToken New hold token address
-    function updateHoldToken(address newHoldToken) external {
+    /// @notice Adds or removes a fee token and sets its RWA fee range
+    /// @param feeToken Token address
+    /// @param newMin New minimum fee in whole tokens
+    /// @param newMax New maximum fee in whole tokens
+    function setFeeToken(address feeToken, uint256 newMin, uint256 newMax) external {
         addressBook.requireGovernance(msg.sender);
-        require(newHoldToken != address(0), "Invalid hold token");
-        holdToken = IERC20(newHoldToken);
+        require(feeToken != address(0), "Invalid fee token");
+        require(newMin < newMax, "Invalid RWA fee range");
+        require(newMax <= 10000, "Fee too high");
+
+        allowedFeeTokens[feeToken] = true;
+        createRWAFeeMin[feeToken] = newMin;
+        createRWAFeeMax[feeToken] = newMax;
+    }
+
+    /// @notice Removes a fee token
+    /// @param feeToken Token address
+    function removeFeeToken(address feeToken) external {
+        addressBook.requireGovernance(msg.sender);
+        require(allowedFeeTokens[feeToken], "Fee token not allowed");
+
+        allowedFeeTokens[feeToken] = false;
+        delete createRWAFeeMin[feeToken];
+        delete createRWAFeeMax[feeToken];
     }
 
     /// @notice Updates minimum required number of signers
@@ -289,17 +309,19 @@ contract Config is UpgradeableContract {
         minSignersRequired = newMinSignersRequired;
     }
 
-    /// @notice Updates RWA creation fee range
+    /// @notice Updates RWA creation fee range for a fee token
+    /// @param feeToken Token address
     /// @param newMin New minimum fee
     /// @param newMax New maximum fee
-    function updateCreateRWAFeeRange(uint256 newMin, uint256 newMax) external {
+    function updateCreateRWAFeeRange(address feeToken, uint256 newMin, uint256 newMax) external {
         addressBook.requireGovernance(msg.sender);
-        
+        require(allowedFeeTokens[feeToken], "Fee token not allowed");
+
         require(newMin < newMax, "Invalid RWA fee range");
-        require(newMax <= 10000, "Fee too high"); 
-        
-        createRWAFeeMin = newMin;
-        createRWAFeeMax = newMax;
+        require(newMax <= 10000, "Fee too high");
+
+        createRWAFeeMin[feeToken] = newMin;
+        createRWAFeeMax[feeToken] = newMax;
     }
 
     /// @notice Updates pool creation fee ratio range
@@ -496,14 +518,6 @@ contract Config is UpgradeableContract {
         addressBook.requireGovernance(msg.sender);
         require(newTimelockDelay > 0, "Invalid timelock delay");
         timelockDelay = newTimelockDelay;
-    }
-
-    /// @notice Updates DAO staking annual reward rate
-    /// @param newRewardRate New annual reward rate in basis points
-    function updateDaoStakingAnnualRewardRate(uint256 newRewardRate) external {
-        addressBook.requireGovernance(msg.sender);
-        require(newRewardRate <= 10000, "Invalid reward rate"); // Max 100%
-        daoStakingAnnualRewardRate = newRewardRate;
     }
 
     /// @notice Gets liquidity coefficient for a given price impact percentage

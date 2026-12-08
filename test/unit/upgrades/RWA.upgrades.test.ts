@@ -16,7 +16,9 @@ import { HoldToken } from '../../../typechain-types/index.js'
 import { HoldToken__factory } from '../../../typechain-types/index.js'
 import SignaturesUtils from '../../utils/SignaturesUtils.js'
 import ERC20Minter from '../../utils/ERC20Minter.js'
-import { ethers, networkHelpers, deployments, deployAll } from '../../utils/fixture.js'
+import { createFixture } from '../../utils/fixture.js'
+
+const { ethers, networkHelpers, deployments, deployAll } = await createFixture()
 
 describe('RWA Upgrade Tests', () => {
     let owner: HardhatEthersSigner
@@ -45,7 +47,7 @@ describe('RWA Upgrade Tests', () => {
         factory = Factory__factory.connect((await deployments.get('Factory')).address, ethers.provider)
         addressBook = AddressBook__factory.connect((await deployments.get('AddressBook')).address, ethers.provider)
         configContract = Config__factory.connect((await deployments.get('Config')).address, ethers.provider);
-        holdToken = HoldToken__factory.connect(await configContract.holdToken(), ethers.provider)
+        holdToken = HoldToken__factory.connect((await deployments.get('HoldToken')).address, ethers.provider)
 
         const upgradeRoleAddress = await addressBook.upgradeRole()
         await networkHelpers.impersonateAccount(upgradeRoleAddress)
@@ -56,23 +58,26 @@ describe('RWA Upgrade Tests', () => {
         const entityId = "test_entity"
         const entityOwnerId = "test_owner"
         const entityOwnerType = "test_type"
-        const createRWAFee = await configContract.createRWAFeeMin()
+        const createRWAFee = await configContract.createRWAFeeMin(await holdToken.getAddress())
 
         const signData = await SignaturesUtils.signRWADeployment({
+        deps: { ethers, networkHelpers },
             factory,
             user,
             entityId,
             entityOwnerId,
             entityOwnerType,
             owner: user,
+            feeToken: await holdToken.getAddress(),
             createRWAFee,
             signers: [signer1, signer2, signer3]
         })
         
-        await ERC20Minter.mint(await holdToken.getAddress(), user.address, 1000000)
+        await ERC20Minter.mint({ ethers, networkHelpers }, await holdToken.getAddress(), user.address, 1000000)
         await holdToken.connect(user).approve(await factory.getAddress(), ethers.MaxUint256)
 
         await factory.connect(user).deployRWA(
+            await holdToken.getAddress(),
             createRWAFee,
             entityId,
             entityOwnerId,

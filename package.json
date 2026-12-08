@@ -11,7 +11,9 @@
     "build": "hardhat build",
     "test": "hardhat test",
     "deploy": "hardhat deploy",
-    "node": "hardhat node"
+    "node": "hardhat node",
+    "local:node": "npx hardhat node --hostname 0.0.0.0",
+    "local:deploy": "npx hardhat deploy --network local --save-deployments true && node scripts/export-addresses.mjs"
   },
   "keywords": [],
   "author": "",

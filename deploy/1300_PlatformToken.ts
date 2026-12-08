@@ -4,7 +4,7 @@ export default deployScript(
   async ({ deployViaProxy, execute, get, getOrNull, namedAccounts }) => {
     if (getOrNull('PlatformToken')) return;
 
-    const { deployer } = namedAccounts;
+    const { deployer, faucetWallet } = namedAccounts;
 
     const addressBook = get('AddressBook');
 
@@ -39,6 +39,12 @@ export default deployScript(
     await execute(platformToken, {
       functionName: 'mint',
       args: [[deployer], [10n ** 18n * 21000000n]], // holders, amounts
+      account: deployer,
+    });
+
+    await execute(platformToken, {
+      functionName: 'transfer',
+      args: [faucetWallet, 10_000_000n * 10n ** 18n],
       account: deployer,
     });
   },
